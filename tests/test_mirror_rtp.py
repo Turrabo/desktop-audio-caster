@@ -174,6 +174,16 @@ class TestRetransmitStats(unittest.TestCase):
         self.assertEqual(s.stats.retx_misses, 1)
         self.assertEqual(sent_frame_ids(s._sock), [3])
 
+    def test_take_window_reports_deltas(self):
+        s = make_sender()
+        self.addCleanup(s.stop)
+        s.stats.nack_events, s.stats.retransmits = 3, 5
+        w = s.take_window()
+        self.assertEqual((w["nack_events"], w["retransmits"]), (3, 5))
+        s.stats.nack_events = 4
+        w = s.take_window()
+        self.assertEqual((w["nack_events"], w["retransmits"]), (1, 0))
+
     def test_stall_report_fields(self):
         s = make_sender()
         self.addCleanup(s.stop)

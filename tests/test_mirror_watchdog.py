@@ -253,6 +253,38 @@ class TestSetTargetDelay(unittest.TestCase):
         self.assertTrue(s._reoffer_requested.is_set())
 
 
+class TestTransportLog(unittest.TestCase):
+    WINDOW = {"nack_events": 2, "retransmits": 3, "retx_misses": 0,
+              "kickstarts": 1}
+
+    def make(self):
+        sender = FakeSender()
+        sender.take_window = lambda: dict(self.WINDOW)
+        s = make_session(sender=sender)
+        s._target_delay = 500
+        s._transport_logged_at = 100.0
+        return s
+
+    def test_logs_once_per_period_with_target(self):
+        s = self.make()
+        with self.assertNoLogs("streamer.mirror", "INFO"):
+            s._log_transport(100.0 + mirror.TRANSPORT_LOG_PERIOD - 1)
+        with self.assertLogs("streamer.mirror", "INFO") as cm:
+            s._log_transport(100.0 + mirror.TRANSPORT_LOG_PERIOD)
+        line = cm.output[0]
+        for part in ("(target delay 500 ms)", "2 NACKs",
+                     "3 retransmits", "0 unrecoverable", "1 kickstarts"):
+            self.assertIn(part, line)
+        with self.assertNoLogs("streamer.mirror", "INFO"):
+            s._log_transport(100.0 + mirror.TRANSPORT_LOG_PERIOD + 1)
+
+    def test_silent_without_sender(self):
+        s = self.make()
+        s._sender = None
+        with self.assertNoLogs("streamer.mirror", "INFO"):
+            s._log_transport(1000.0)
+
+
 class TestRecovery(unittest.TestCase):
     def test_reoffer_exhaustion_returns_false(self):
         s = make_session(sender=FakeSender())

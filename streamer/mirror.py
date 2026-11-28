@@ -355,6 +355,7 @@ class CastRtpSender:
         self._last_retx: dict = {}       # frame_id & 0xFF -> monotonic
         self._last_kick = 0.0
         self._kick_episode: tuple | None = None   # (raw_since, kicks) while frozen
+        self._window_base: dict = {}     # counter values at the last take_window()
         self.stats = FeedbackStats()
 
     def _build_packet(self, encrypted: bytes, frame_id: int) -> bytes:
@@ -497,6 +498,16 @@ class CastRtpSender:
         with self.stats.lock:
             self.stats.kickstarts += 1
         return sent
+
+    WINDOW_COUNTERS = ("nack_events", "retransmits", "retx_misses", "kickstarts")
+
+    def take_window(self) -> dict:
+        """Transport counter increments since the previous call."""
+        with self.stats.lock:
+            now_vals = {k: getattr(self.stats, k) for k in self.WINDOW_COUNTERS}
+        out = {k: v - self._window_base.get(k, 0) for k, v in now_vals.items()}
+        self._window_base = now_vals
+        return out
 
     def stall_report(self, now: float) -> str:
         """One-line diagnostic for a stall: is the receiver still NACKing, and
@@ -661,6 +672,9 @@ REOFFER_MAX_ATTEMPTS = 2            # mid-session recoveries before HTTP fallbac
 # adds dead air. Later attempts back off, in case the link really is down.
 FIRST_RETRY_DELAY = 0.25
 BACKOFF_START, BACKOFF_CAP = 2.0, 30.0
+# How often a healthy session logs its transport summary (NACKs, retransmits,
+# losses) - the evidence for whether a latency setting is riding a clean link.
+TRANSPORT_LOG_PERIOD = 60.0
 
 # Group member watch: Cast's multi-room sync can drop follower speakers (seen
 # live after a leader network blip) while the leader keeps ACKing, so the
@@ -800,6 +814,7 @@ class MirrorSession:
         self._app_id = ""
         self._pd_logged: int | None = None   # last receiver playout delay logged
         self._pd_logged_at = 0.0
+        self._transport_logged_at = 0.0
         self._members = GroupMemberWatch()
         self._member_casts: list = []         # SafeCasts feeding _members
         self._rejoins: collections.deque = collections.deque()
@@ -931,6 +946,7 @@ class MirrorSession:
         self._answer_at = time.monotonic()
         self._playing = False
         self._pd_logged = None      # fresh stream: log its playout delay anew
+        self._transport_logged_at = self._answer_at   # fresh sender, fresh window
         self._members.reset(self._answer_at)
         self._emit("BUFFERING", self._cast.name)
 
@@ -1060,6 +1076,22 @@ class MirrorSession:
             self._pd_logged = pd
             self._pd_logged_at = now
 
+    def _log_transport(self, now: float) -> None:
+        """Every TRANSPORT_LOG_PERIOD, log how hard the link worked to deliver
+        the stream. NACKs and kickstarts mean frames went missing and had to be
+        re-sent; unrecoverable means a NACKed frame had already left the resend
+        history, so that audio was lost. All zeros = a clean link."""
+        sender = self._sender
+        if sender is None or now - self._transport_logged_at < TRANSPORT_LOG_PERIOD:
+            return
+        w = sender.take_window()
+        log.info("transport last %.0fs (target delay %d ms): %d NACKs, "
+                 "%d retransmits, %d unrecoverable, %d kickstarts",
+                 now - self._transport_logged_at, self._target_delay,
+                 w["nack_events"], w["retransmits"], w["retx_misses"],
+                 w["kickstarts"])
+        self._transport_logged_at = now
+
     def _reoffer(self) -> bool:
         """Re-negotiate with the current target delay (a live latency change).
         Runs ON the watchdog thread. BUFFERING -> PLAYING, no RECONNECTING noise."""
@@ -1089,6 +1121,7 @@ class MirrorSession:
             if reason is None:
                 backoff = BACKOFF_START
                 self._log_playout_delay()
+                self._log_transport(time.monotonic())
                 self._emit("PLAYING", self._playing_detail())
                 continue
             if (reason.startswith(MEMBER_DROP_PREFIX)
