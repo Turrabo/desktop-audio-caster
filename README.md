@@ -68,7 +68,11 @@ Two cast paths, chosen automatically per speaker (`cast_mode` in config:
   so a solo speaker measures ~100 ms end-to-end at a 50 ms setting (measured
   with an AV-sync tester). Speaker groups add a further ~0.6 s: Cast's own
   multi-room sync buffer, outside the protocol's control, so a group measures
-  ~0.7 s regardless of the slider. Needs 48 kHz stereo capture (the usual
+  ~0.7 s regardless of the slider. The slider still sets how long the speaker
+  waits for a late or re-sent packet before skipping it, so for groups a high
+  setting is free insurance against dropouts. While casting, the log records
+  NACKs, retransmits and unrecoverable losses once a minute; all zeros means
+  the setting is riding a clean link. Needs 48 kHz stereo capture (the usual
   Windows default); anything else uses the HTTP path.
 - **HTTP (automatic fallback)** — battle-tested
   [pychromecast](https://github.com/home-assistant-libs/pychromecast) plus
