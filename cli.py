@@ -3,7 +3,7 @@
   python cli.py devices
   python cli.py start "Living Room" [--mode auto|mirror|http]
                                     [--stream-type LIVE|BUFFERED] [--no-mute]
-                                    [--duration N]
+                                    [--delay-ms MS] [--duration N]
 
 The status line prints mode=<resolved path>: "mirror" (sub-second Cast
 mirroring) or "http" (the Default Media Receiver). --mode mirror still falls
@@ -36,13 +36,17 @@ def cmd_devices(_args) -> int:
 
 
 def cmd_start(args) -> int:
-    ctl = AppController()
+    ctl = AppController(persist=False)
     if args.stream_type:
         ctl.cfg["stream_type"] = args.stream_type
     if args.mode:
         # per-run only: cast_mode is a disk-edited policy key, not in
         # APP_OWNED_KEYS, so this override is never persisted back to config
         ctl.cfg["cast_mode"] = args.mode
+    if args.delay_ms is not None:
+        # per-run only: the in-app slider persists via set_user_value; a plain
+        # cfg edit is never written back (not in APP_OWNED_KEYS)
+        ctl.cfg["mirror_target_delay_ms"] = args.delay_ms
     if args.output_mode:
         ctl.cfg["output_mode"] = args.output_mode
     elif args.no_mute:
@@ -100,6 +104,9 @@ def main() -> int:
     p_start.add_argument("--output-mode",
                          choices=["speakers", "this_pc", "both", "auto"],
                          help="where audio is audible while casting")
+    p_start.add_argument("--delay-ms", type=int,
+                         help="mirror target playout delay for this run only "
+                              "(default: the saved latency setting)")
     p_start.add_argument("--no-mute", action="store_true",
                          help="legacy alias for --output-mode both")
     p_start.add_argument("--duration", type=int, default=None,

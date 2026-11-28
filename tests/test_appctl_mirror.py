@@ -85,5 +85,26 @@ class TestFallbackStaleGuard(unittest.TestCase):
         self.assertFalse(old.stopped)
 
 
+class TestRememberDevice(unittest.TestCase):
+    def setUp(self):
+        self.saved = []
+        real = appctl.cfg_mod.save
+        appctl.cfg_mod.save = lambda cfg: self.saved.append(dict(cfg))
+        self.addCleanup(setattr, appctl.cfg_mod, "save", real)
+
+    def test_tray_persists_last_device(self):
+        ctl = make_ctl()
+        ctl.persist = True
+        ctl._remember_device("Kitchen")
+        self.assertEqual(self.saved[-1]["last_device"], "Kitchen")
+
+    def test_cli_keeps_last_device_in_memory_only(self):
+        ctl = make_ctl()
+        ctl.persist = False
+        ctl._remember_device("Kitchen")
+        self.assertEqual(ctl.cfg["last_device"], "Kitchen")
+        self.assertEqual(self.saved, [])
+
+
 if __name__ == "__main__":
     unittest.main()

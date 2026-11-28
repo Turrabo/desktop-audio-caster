@@ -31,7 +31,10 @@ TRANSITIONAL_STATES = {"DISCOVERING", "CONNECTING", "LAUNCHING", "WAITING_STREAM
 
 
 class AppController:
-    def __init__(self):
+    def __init__(self, persist: bool = True):
+        # persist=False (the CLI) keeps every config change in memory, so a
+        # test cast never rewrites the device the tray app remembers.
+        self.persist = persist
         self.cfg = cfg_mod.load()
         recover_from_crash()
         self._listeners: list = []
@@ -180,8 +183,7 @@ class AppController:
                 self._start_http(safe_cast)
                 self.cast_mode_active = "http"
 
-            self.cfg["last_device"] = safe_cast.name
-            cfg_mod.save(self.cfg)
+            self._remember_device(safe_cast.name)
         except Exception:
             # The capture is already RUNNING, so a failure here (port bind,
             # connect, ...) must tear it down. The ops worker only sets ERROR;
@@ -190,6 +192,11 @@ class AppController:
             # own capture - two captures interleaving into one clock.
             self._abort_partial_start()
             raise
+
+    def _remember_device(self, name: str) -> None:
+        self.cfg["last_device"] = name
+        if self.persist:
+            cfg_mod.save(self.cfg)
 
     def _abort_partial_start(self) -> None:
         """Release whatever _do_start managed to build before it failed."""
